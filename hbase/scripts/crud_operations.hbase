@@ -1,0 +1,39 @@
+# ==============================================================================
+# Apache HBase CRUD Operations Demo (HBase Shell)
+# Run: hbase shell hbase/scripts/crud_operations.hbase
+# ==============================================================================
+
+# 1. INSERT (put) a customer profile
+put 'ecommerce:customers', '100000#CUST', 'profile:customer_id', 'CUST000001'
+put 'ecommerce:customers', '100000#CUST', 'profile:full_name',   'Aarav Sharma'
+put 'ecommerce:customers', '100000#CUST', 'profile:loyalty_tier','Gold'
+put 'ecommerce:customers', '100000#CUST', 'contact:email',       'aarav.sharma1@gmail.com'
+put 'ecommerce:customers', '100000#CUST', 'contact:city',        'Mumbai'
+put 'ecommerce:customers', '100000#CUST', 'contact:country',     'India'
+put 'ecommerce:customers', '100000#CUST', 'stats:total_orders',  '12'
+put 'ecommerce:customers', '100000#CUST', 'stats:total_spend',   '4280.50'
+
+# 2. INSERT (put) a product catalog item
+put 'ecommerce:products', 'ELEC#PROD00001', 'info:product_id',   'PROD00001'
+put 'ecommerce:products', 'ELEC#PROD00001', 'info:product_name', 'Apex Pro Phone Prime #1'
+put 'ecommerce:products', 'ELEC#PROD00001', 'info:category',     'Electronics'
+put 'ecommerce:products', 'ELEC#PROD00001', 'pricing:unit_price','799.99'
+put 'ecommerce:products', 'ELEC#PROD00001', 'pricing:cost_price','480.00'
+put 'ecommerce:products', 'ELEC#PROD00001', 'metrics:stock_qty', '250'
+put 'ecommerce:products', 'ELEC#PROD00001', 'metrics:rating_avg','4.5'
+
+# 3. READ (get) single row by row key
+get 'ecommerce:customers', '100000#CUST'
+get 'ecommerce:products',  'ELEC#PROD00001', {COLUMN => ['info', 'pricing']}
+
+# 4. UPDATE (put new cell version — HBase stores timestamped versions!)
+put 'ecommerce:customers', '100000#CUST', 'profile:loyalty_tier', 'Platinum'
+get 'ecommerce:customers', '100000#CUST', {COLUMN => 'profile:loyalty_tier', VERSIONS => 3}
+
+# 5. SCAN operations (bounded scan + prefix filter)
+scan 'ecommerce:customers', {LIMIT => 5}
+scan 'ecommerce:products',  {ROWPREFIXFILTER => 'ELEC#', LIMIT => 5}
+
+# 6. DELETE specific cell or entire row
+delete 'ecommerce:customers', '100000#CUST', 'contact:email'
+# deleteall 'ecommerce:customers', '100000#CUST'   # Uncomment to delete full row

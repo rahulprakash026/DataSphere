@@ -1,0 +1,27 @@
+# ==============================================================================
+# Apache HBase Schema Setup (HBase Shell Script)
+# Purpose: Low-latency point lookups & mutable master profiles
+# Run: hbase shell hbase/scripts/create_tables.hbase
+# ==============================================================================
+
+# Create dedicated namespace
+create_namespace 'ecommerce'
+
+# Table 1: Customer Profiles (Row Key: CUST#<reversed_numeric_id> to prevent region hotspotting)
+# Example: CUST000123 -> row key '321000#CUST' (or 'CUST_000123' in small clusters)
+create 'ecommerce:customers',
+  {NAME => 'profile', VERSIONS => 3, COMPRESSION => 'SNAPPY'},
+  {NAME => 'contact', VERSIONS => 3, COMPRESSION => 'SNAPPY'},
+  {NAME => 'stats',   VERSIONS => 5, COMPRESSION => 'SNAPPY'}
+
+# Table 2: Product Catalog (Row Key: <category_prefix>#<product_id>)
+# Example: PROD00042 (Electronics) -> row key 'ELEC#PROD00042'
+create 'ecommerce:products',
+  {NAME => 'info',    VERSIONS => 3, COMPRESSION => 'SNAPPY'},
+  {NAME => 'pricing', VERSIONS => 5, COMPRESSION => 'SNAPPY'},
+  {NAME => 'metrics', VERSIONS => 5, COMPRESSION => 'SNAPPY'}
+
+# Verify tables
+list_namespace_tables 'ecommerce'
+describe 'ecommerce:customers'
+describe 'ecommerce:products'

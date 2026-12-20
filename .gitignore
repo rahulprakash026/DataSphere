@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# IDE & OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Java / Maven build artifacts (keep pom.xml and src)
+mapreduce/target/
+*.jar
+*.log
+
+# Hadoop checksum & macOS metadata files
+*.crc
+*.crc*
+._*
+
+# Large generated raw datasets (keep directory placeholders & scripts)
+data/raw/*.csv
+data/processed/hive/*.parquet
+data/processed/hive/*.orc
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# Local Hadoop runtime & machine-specific pseudo-distributed config
+hadoop/dfs/
+hadoop/logs/
+hadoop/local-conf/
+tmp/
+logs/
+*.hprof
+
+# Jupyter checkpoints
+.ipynb_checkpoints/

@@ -1,0 +1,250 @@
+# ==============================================================================
+# E-Commerce Big Data Analytics Platform — Docker Compose Stack
+#
+# Compatibility Notes (verified versions):
+#   - Hadoop 3.3.6 (official apache/hadoop:3.3.6)
+#   - Hive 4.0.0   (official apache/hive:4.0.0 — bundles Hadoop 3.3.6 natively!)
+#   - Postgres 15  (Hive Metastore backend)
+#   - HBase 2.5.10 (built from official Apache tarball on Temurin JDK 11; works ARM64 + AMD64)
+#   - Cassandra 5.0 (official cassandra:5.0; works ARM64 + AMD64)
+#   - Streamlit    (python:3.11-slim)
+#
+# Resource Profiles (ideal for 8 GB RAM laptops!):
+#   docker compose -f docker/docker-compose.yml --profile core up -d       # HDFS + YARN + Hive
+#   docker compose -f docker/docker-compose.yml --profile nosql up -d      # HBase + Cassandra
+#   docker compose -f docker/docker-compose.yml --profile dashboard up -d  # Streamlit UI
+#   docker compose -f docker/docker-compose.yml --profile full up -d       # Everything
+# ==============================================================================
+
+services:
+  # ------------------------------------------------------------------
+  # Hadoop HDFS NameNode & DataNode (Apache Hadoop 3.3.6)
+  # ------------------------------------------------------------------
+  namenode:
+    image: apache/hadoop:3.3.6
+    container_name: ecommerce-namenode
+    hostname: namenode
+    profiles: ["core", "full"]
+    command: ["bash", "-c", "if [ ! -d /opt/hadoop/data/namenode/current ]; then hdfs namenode -format -force; fi && hdfs namenode"]
+    environment:
+      - ENSURE_NAMENODE_DIR=/opt/hadoop/data/namenode
+    ports:
+      - "9870:9870"   # NameNode Web UI & WebHDFS
+      - "9000:9000"   # HDFS IPC
+    volumes:
+      - namenode_data:/opt/hadoop/data/namenode
+      - ../hadoop/config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ../hadoop/config/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - ../data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9870/"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - bigdata-net
+
+  datanode:
+    image: apache/hadoop:3.3.6
+    container_name: ecommerce-datanode
+    hostname: datanode
+    profiles: ["core", "full"]
+    command: ["hdfs", "datanode"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    ports:
+      - "9864:9864"   # DataNode Web UI
+    volumes:
+      - datanode_data:/opt/hadoop/data/datanode
+      - ../hadoop/config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ../hadoop/config/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+    networks:
+      - bigdata-net
+
+  # ------------------------------------------------------------------
+  # Hadoop YARN ResourceManager & NodeManager
+  # ------------------------------------------------------------------
+  resourcemanager:
+    image: apache/hadoop:3.3.6
+    container_name: ecommerce-resourcemanager
+    hostname: resourcemanager
+    profiles: ["core", "full"]
+    command: ["yarn", "resourcemanager"]
+    depends_on:
+      namenode:
+        condition: service_healthy
+    ports:
+      - "8088:8088"   # YARN Web UI
+    volumes:
+      - ../hadoop/config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ../hadoop/config/mapred-site.xml:/opt/hadoop/etc/hadoop/mapred-site.xml:ro
+      - ../hadoop/config/yarn-site.xml:/opt/hadoop/etc/hadoop/yarn-site.xml:ro
+    networks:
+      - bigdata-net
+
+  nodemanager:
+    image: apache/hadoop:3.3.6
+    container_name: ecommerce-nodemanager
+    hostname: nodemanager
+    profiles: ["core", "full"]
+    command: ["yarn", "nodemanager"]
+    depends_on:
+      - resourcemanager
+    ports:
+      - "8042:8042"
+    volumes:
+      - ../hadoop/config/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ../hadoop/config/mapred-site.xml:/opt/hadoop/etc/hadoop/mapred-site.xml:ro
+      - ../hadoop/config/yarn-site.xml:/opt/hadoop/etc/hadoop/yarn-site.xml:ro
+    networks:
+      - bigdata-net
+
+  # ------------------------------------------------------------------
+  # PostgreSQL Backend for Hive Metastore
+  # ------------------------------------------------------------------
+  postgres-metastore:
+    image: postgres:15-alpine
+    container_name: ecommerce-hive-postgres
+    hostname: postgres-metastore
+    profiles: ["core", "full"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-metastore}
+      POSTGRES_USER: ${POSTGRES_USER:-hive}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_production}
+    volumes:
+      - hive_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hive} -d ${POSTGRES_DB:-metastore}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - bigdata-net
+
+  # ------------------------------------------------------------------
+  # Apache Hive 4.0.0 Metastore & HiveServer2 (Bundles Hadoop 3.3.6)
+  # ------------------------------------------------------------------
+  hive-metastore:
+    image: apache/hive:4.0.0
+    container_name: ecommerce-hive-metastore
+    hostname: hive-metastore
+    profiles: ["core", "full"]
+    depends_on:
+      postgres-metastore:
+        condition: service_healthy
+      namenode:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      SERVICE_OPTS: >-
+        -Djavax.jdo.option.ConnectionDriverName=org.postgresql.Driver
+        -Djavax.jdo.option.ConnectionURL=jdbc:postgresql://postgres-metastore:5432/${POSTGRES_DB:-metastore}
+        -Djavax.jdo.option.ConnectionUserName=${POSTGRES_USER:-hive}
+        -Djavax.jdo.option.ConnectionPassword=${POSTGRES_PASSWORD:-change_me_in_production}
+    ports:
+      - "9083:9083"
+    volumes:
+      - ../hive/queries:/opt/hive/queries:ro
+    networks:
+      - bigdata-net
+
+  hive-server:
+    image: apache/hive:4.0.0
+    container_name: ecommerce-hive-server2
+    hostname: hive-server
+    profiles: ["core", "full"]
+    depends_on:
+      - hive-metastore
+    environment:
+      SERVICE_NAME: hiveserver2
+      IS_RESUME: "true"
+      SERVICE_OPTS: "-Dhive.metastore.uris=thrift://hive-metastore:9083 -Dhive.server2.authentication=NOSASL"
+    ports:
+      - "10000:10000"  # HiveServer2 Thrift JDBC/Beeline/PyHive
+      - "10002:10002"  # HiveServer2 Web UI
+    volumes:
+      - ../hive/queries:/opt/hive/queries:ro
+    networks:
+      - bigdata-net
+
+  # ------------------------------------------------------------------
+  # Apache HBase 2.5.10 (Master + RegionServer + Thrift API on 9090)
+  # ------------------------------------------------------------------
+  hbase:
+    build:
+      context: ./hbase
+      dockerfile: Dockerfile
+    container_name: ecommerce-hbase
+    hostname: hbase
+    profiles: ["nosql", "full"]
+    ports:
+      - "16010:16010"  # HBase Master Web UI
+      - "16030:16030"  # RegionServer Web UI
+      - "9090:9090"    # HBase Thrift Server (happybase)
+      - "2181:2181"    # Embedded ZooKeeper
+    volumes:
+      - hbase_data:/data/hbase
+      - hbase_zk_data:/data/zookeeper
+    networks:
+      - bigdata-net
+
+  # ------------------------------------------------------------------
+  # Apache Cassandra 5.0
+  # ------------------------------------------------------------------
+  cassandra:
+    image: cassandra:5.0
+    container_name: ecommerce-cassandra
+    hostname: cassandra
+    profiles: ["nosql", "full"]
+    environment:
+      CASSANDRA_CLUSTER_NAME: ecommerce_cluster
+      MAX_HEAP_SIZE: 1024M
+      HEAP_NEWSIZE: 256M
+    ports:
+      - "9042:9042"    # CQL Native Transport
+    volumes:
+      - cassandra_data:/var/lib/cassandra
+      - ../cassandra/scripts:/scripts:ro
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe cluster' || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+    networks:
+      - bigdata-net
+
+  # ------------------------------------------------------------------
+  # Streamlit Interactive Dashboard
+  # ------------------------------------------------------------------
+  streamlit:
+    build:
+      context: ..
+      dockerfile: docker/streamlit/Dockerfile
+    container_name: ecommerce-streamlit
+    profiles: ["dashboard", "full"]
+    environment:
+      - HDFS_NAMENODE_HOST=namenode
+      - HIVE_HOST=hive-server
+      - HBASE_HOST=hbase
+      - CASSANDRA_HOSTS=cassandra
+    ports:
+      - "8501:8501"
+    volumes:
+      - ../data:/app/data
+      - ../mapreduce/target:/app/mapreduce/target:ro
+    networks:
+      - bigdata-net
+
+volumes:
+  namenode_data:
+  datanode_data:
+  hive_pg_data:
+  hbase_data:
+  hbase_zk_data:
+  cassandra_data:
+
+networks:
+  bigdata-net:
+    driver: bridge
